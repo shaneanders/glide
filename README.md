@@ -4,8 +4,7 @@
 
 Glide manages mouse acceleration curves for Hyprland on Omarchy. You draw a
 curve on a grid, save it as a **Profile**, and apply it to the global `input`
-table or to one mouse's `hl.device` block in `~/.config/hypr/input.lua`. It was
-built to make a mouse feel like it does on macOS.
+table or to one mouse's `hl.device` block in `~/.config/hypr/input.lua`.
 
 A Profile plots **Input Speed** (inches per second of mouse travel) against
 **Gain** (how much that movement is amplified). Each Input Entry has a **DPI**.
