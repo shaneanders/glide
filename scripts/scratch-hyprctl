@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stands in for hyprctl while Glide runs on a scratch input.lua. Questions
+# about the desktop go to the real hyprctl, so the Input Entry list shows the
+# mice that are actually plugged in; a reload is only logged, because the
+# running Hyprland would read the real config, not the scratch one.
+set -eu
+
+echo "$*" >> "${GLIDE_SCRATCH_LOG:-/dev/null}"
+case "$*" in
+    '-j devices' | '-j getoption '*)
+        if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null; then
+            exec hyprctl "$@"
+        fi
+        echo '{}'
+        ;;
+    '-j configerrors') echo '[""]' ;;
+    *) echo ok ;;
+esac

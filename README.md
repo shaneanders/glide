@@ -89,9 +89,13 @@ glide skill install                            # teach coding agents to use Glid
 
 ## Develop
 
+`just` lists the tasks. The main ones:
+
 ```sh
-bin/build   # build/glide
-bin/test    # Qt Test, offscreen
+just build     # build/glide
+just test      # Qt Test, offscreen
+just scratch   # the app on a copy of input.lua; Apply never touches ~/.config/hypr
+just install   # the package, so Glide is in the launcher
 ```
 
 C++ handles state, files and Hyprland (`src/backend.cpp`, `src/hyprinput.cpp`,
