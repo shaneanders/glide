@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Glide
+Comment=Mouse acceleration curves for Hyprland
+Exec=glide open
+Icon=glide
+Terminal=false
+Categories=Utility;Settings;HardwareSettings;
+StartupWMClass=glide
