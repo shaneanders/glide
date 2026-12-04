@@ -1,7 +1,9 @@
 #include <QDir>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "hyprconfig.h"
 #include "hyprinput.h"
 #include "libinputcurve.h"
 #include "profile.h"
@@ -44,6 +46,42 @@ InputEntry entry(const QList<InputEntry> &entries, const QString &key) {
             return e;
     return {};
 }
+
+void writeFile(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(contents);
+}
+
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// A hyprctl that knows one connected mouse, reloads, and logs its calls.
+QString fakeHyprctl(const QTemporaryDir &dir, const QByteArray &configErrors = "[\"\"]") {
+    const QString path = dir.filePath("hyprctl");
+    writeFile(path, "#!/bin/sh\necho \"$@\" >> '" + dir.filePath("hyprctl.log").toUtf8() + "'\n"
+                    "case \"$*\" in\n"
+                    "  '-j devices') echo '{\"mice\":[{\"name\":\"razer-mouse\"},{\"name\":\"logitech-mx\"}]}' ;;\n"
+                    "  '-j configerrors') echo '" + configErrors + "' ;;\n"
+                    "  *) echo ok ;;\n"
+                    "esac\n");
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return path;
+}
+
+// A Backend over a temp config directory and a temp input.lua.
+struct Fixture {
+    QTemporaryDir dir;
+    QString input = dir.filePath("hypr/input.lua");
+    Store store{dir.filePath("glide")};
+    HyprConfig hypr;
+    Fixture(const QByteArray &inputText = UserInput)
+        : hypr((QDir().mkpath(QFileInfo(dir.filePath("hypr/input.lua")).absolutePath()),
+                writeFile(dir.filePath("hypr/input.lua"), inputText), dir.filePath("hypr/input.lua")),
+               fakeHyprctl(dir)) {}
+};
 }
 
 class GlideTests : public QObject {
@@ -402,6 +440,49 @@ private slots:
         QCOMPARE(entries.size(), 4);
         QCOMPARE(entries.last().kind, InputEntry::NewDevice);
         QCOMPARE(entries.last().name, QString("logitech-mx"));
+    }
+
+    // Writing input.lua
+
+
+    void writingKeepsABackupAndReloads()
+    {
+        Fixture f;
+        const auto result = f.hypr.setAccelProfile(InputEntry::deviceKey("razer-mouse"), "custom 2 0 2");
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QVERIFY(result.warning.isEmpty());
+        QCOMPARE(readFile(f.input + ".bak"), QByteArray(UserInput));
+        QVERIFY(readFile(f.input).contains("\"custom 2 0 2\""));
+        QVERIFY(readFile(f.dir.filePath("hyprctl.log")).contains("reload config-only"));
+    }
+
+    void writingGoesThroughALinkedInputFile()
+    {
+        QTemporaryDir dir;
+        writeFile(dir.filePath("dotfiles-input.lua"), UserInput);
+        QVERIFY(QFile::link(dir.filePath("dotfiles-input.lua"), dir.filePath("input.lua")));
+        HyprConfig hypr(dir.filePath("input.lua"), fakeHyprctl(dir));
+        QVERIFY(hypr.setAccelProfile(InputEntry::globalKey(), "custom 1 0 1").ok);
+        QVERIFY(QFileInfo(dir.filePath("input.lua")).isSymLink());
+        QVERIFY(readFile(dir.filePath("dotfiles-input.lua")).contains("custom 1 0 1"));
+    }
+
+    void hyprlandsComplaintsComeBackAsWarnings()
+    {
+        QTemporaryDir dir;
+        writeFile(dir.filePath("input.lua"), UserInput);
+        HyprConfig hypr(dir.filePath("input.lua"), fakeHyprctl(dir, "[\"Invalid values in custom accel profile\"]"));
+        const auto result = hypr.setAccelProfile(InputEntry::globalKey(), "custom 1 0 1");
+        QVERIFY(result.ok);
+        QVERIFY(result.warning.contains("Invalid values"));
+    }
+
+    void entriesIncludeConnectedMice()
+    {
+        Fixture f;
+        const auto entries = f.hypr.entries();
+        QCOMPARE(entries.last().key(), InputEntry::deviceKey("logitech-mx"));
+        QCOMPARE(entries.last().kind, InputEntry::NewDevice);
     }
 };
 
