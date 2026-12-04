@@ -3,6 +3,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "backend.h"
+#include "filepicker.h"
 #include "hyprconfig.h"
 #include "hyprinput.h"
 #include "libinputcurve.h"
@@ -71,12 +73,21 @@ QString fakeHyprctl(const QTemporaryDir &dir, const QByteArray &configErrors = "
     return path;
 }
 
+class FakePicker : public FilePicker {
+public:
+    QUrl suggested;
+    int opened = 0;
+    void openProfile() override { ++opened; }
+    void saveProfile(const QUrl &url) override { suggested = url; }
+};
+
 // A Backend over a temp config directory and a temp input.lua.
 struct Fixture {
     QTemporaryDir dir;
     QString input = dir.filePath("hypr/input.lua");
     Store store{dir.filePath("glide")};
     HyprConfig hypr;
+    FakePicker picker;
     Fixture(const QByteArray &inputText = UserInput)
         : hypr((QDir().mkpath(QFileInfo(dir.filePath("hypr/input.lua")).absolutePath()),
                 writeFile(dir.filePath("hypr/input.lua"), inputText), dir.filePath("hypr/input.lua")),
@@ -483,6 +494,158 @@ private slots:
         const auto entries = f.hypr.entries();
         QCOMPARE(entries.last().key(), InputEntry::deviceKey("logitech-mx"));
         QCOMPARE(entries.last().kind, InputEntry::NewDevice);
+    }
+
+    // Backend
+
+
+    void startsOnTheAppliedCurveWithNothingToUndo()
+    {
+        Fixture f;
+        f.store.setLastEntry(InputEntry::deviceKey("razer-mouse"), nullptr);
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        QCOMPARE(backend.currentEntry(), InputEntry::deviceKey("razer-mouse"));
+        QVERIFY(backend.pointCount() > 0);
+        QCOMPARE(backend.appliedLabel(), QString("Unsaved curve (from config)"));
+        QVERIFY(!backend.canUndo());
+        QVERIFY(!backend.hasUnsavedChanges());
+    }
+
+    void applyThenResetBringsBackTheExactPoints()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.setCurrentEntry(InputEntry::deviceKey("logitech-mx"));
+        backend.setDpi(1600);
+        backend.addPoint(0, 1.0);
+        backend.addPoint(7.3, 2.2);
+        QVERIFY(backend.saveAs("Mine"));
+        QVERIFY(backend.apply());
+        QCOMPARE(backend.appliedLabel(), QString("Mine"));
+        // The new device now has its own block.
+        QCOMPARE(entry(HyprInput::parse(readFile(f.input)), InputEntry::deviceKey("logitech-mx")).kind, InputEntry::Device);
+
+        backend.movePoint(1, 9, 3);
+        QVERIFY(backend.modified());
+        backend.reset();
+        QCOMPARE(backend.points(), (CurvePoints{{0, 1.0}, {7.3, 2.2}}));
+        QCOMPARE(backend.profileName(), QString("Mine"));
+        // Reset is undoable.
+        backend.undo();
+        QCOMPARE(backend.points()[1], (CurvePoint{9, 3}));
+    }
+
+    void choosingAnEntryKeepsTheCurve()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.loadProfile(Profile::linear().name);
+        backend.setCurrentEntry(InputEntry::deviceKey("razer-mouse"));
+        QCOMPARE(backend.points(), Profile::linear().points);
+        QCOMPARE(backend.profileName(), Profile::linear().name);
+    }
+
+    void aDragUndoesInOneStep()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.addPoint(0, 1);
+        backend.addPoint(10, 2);
+        backend.beginGesture();
+        backend.movePoint(1, 11, 2.5);
+        backend.movePoint(1, 12, 3);
+        backend.endGesture();
+        QCOMPARE(backend.points()[1], (CurvePoint{12, 3}));
+        backend.undo();
+        QCOMPARE(backend.points()[1], (CurvePoint{10, 2}));
+        backend.redo();
+        QCOMPARE(backend.points()[1], (CurvePoint{12, 3}));
+    }
+
+    void draggedPointsStopAtTheirNeighbours()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.addPoint(0, 1);
+        backend.addPoint(10, 2);
+        backend.addPoint(20, 3);
+        backend.movePoint(1, 25, -1);
+        QVERIFY(backend.points()[1].inputSpeed < 20);
+        QCOMPARE(backend.points()[1].gain, 0.0);
+    }
+
+    void typedSpeedsKeepRowsSorted()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.addPoint(0, 1);
+        backend.addPoint(10, 2);
+        backend.addPoint(20, 3);
+        backend.setPointInputSpeed(0, 15);
+        QCOMPARE(backend.points(), (CurvePoints{{10, 2}, {15, 1}, {20, 3}}));
+        QCOMPARE(backend.selectedPoint(), 1);
+    }
+
+    void importingANameThatExistsAsks()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        QSignalSpy conflict(&backend, &Backend::importConflict);
+        Profile profile;
+        profile.name = Profile::linear().name;
+        profile.points = {{0, 2}};
+        QVERIFY(Store::write(profile, f.dir.filePath("in.json"), nullptr));
+        backend.importFile(f.dir.filePath("in.json"));
+        QCOMPARE(conflict.size(), 1);
+        backend.resolveImport("replace");
+        // The built-in can't be replaced, so both are kept.
+        QCOMPARE(backend.profileName(), Profile::linear().name + " (2)");
+        QCOMPARE(backend.points(), (CurvePoints{{0, 2}}));
+    }
+
+    void exportWritesTheGridUnderTheProfilesName()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.addPoint(0, 1);
+        QVERIFY(backend.saveAs("Fast"));
+        backend.addPoint(5, 2);
+        QVERIFY(backend.exportFile(f.dir.filePath("out.json")));
+        const Profile out = Store::read(f.dir.filePath("out.json"), nullptr);
+        QCOMPARE(out.name, QString("Fast"));
+        QCOMPARE(out.points.size(), 2);
+    }
+
+    void removeTakesTheCurveOff()
+    {
+        Fixture f;
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.setCurrentEntry(InputEntry::deviceKey("razer-mouse"));
+        QVERIFY(backend.hasAppliedCurve());
+        QVERIFY(backend.removeCurve());
+        QVERIFY(!backend.hasAppliedCurve());
+        QVERIFY(!readFile(f.input).contains("accel_profile = \"custom"));
+    }
+
+    void anUneditableEntryRefusesApply()
+    {
+        Fixture f("hl.device({ name = \"y\", accel_profile = f() })\n");
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        backend.setCurrentEntry(InputEntry::deviceKey("y"));
+        backend.addPoint(0, 1);
+        QVERIFY(!backend.apply());
+        QVERIFY(backend.messageIsError());
+    }
+
+    void stopsPlacingPointsAtLibinputsLimit()
+    {
+        Fixture f(UserInput);
+        Backend backend(&f.store, &f.hypr, &f.picker);
+        for (int i = 0; i < Profile::MaxPoints; ++i)
+            QCOMPARE_NE(backend.addPoint(i, 1), -1);
+        QCOMPARE(backend.addPoint(100, 1), -1);
+        QCOMPARE(backend.pointCount(), Profile::MaxPoints);
+        QVERIFY(backend.messageIsError());
     }
 };
 

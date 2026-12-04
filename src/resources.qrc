@@ -1,0 +1,11 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="CurveGrid.qml">CurveGrid.qml</file>
+        <file alias="PointRows.qml">PointRows.qml</file>
+        <file alias="ProfileList.qml">ProfileList.qml</file>
+        <file alias="NameDialog.qml">NameDialog.qml</file>
+        <file alias="ChoiceDialog.qml">ChoiceDialog.qml</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+    </qresource>
+</RCC>
