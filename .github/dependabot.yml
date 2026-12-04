@@ -1,0 +1,13 @@
+# Only GitHub Actions: Glide's other dependencies are Arch packages. Updates
+# wait a week after release before Dependabot proposes them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

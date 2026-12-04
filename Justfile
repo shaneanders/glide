@@ -36,6 +36,10 @@ test:
 # Everything to run before a commit
 check: build test
 
+# Check a release tag (vX.Y.Z) matches the PKGBUILD and the app, before tagging
+release-check tag:
+    scripts/release-check {{ quote(tag) }}
+
 # Open the app, or run a command, on the scratch Profiles and input.lua
 [positional-arguments]
 scratch *args: build

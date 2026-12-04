@@ -1,0 +1,84 @@
+# A tag vX.Y.Z publishes a GitHub Release with the Arch package, once the tag
+# matches the recorded version and `just check` passes. Tags with a suffix
+# (v0.2.0-rc.1) become pre-releases. GitHub attaches the source tarball that
+# Omarchy's own package builds from.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Check the tag matches the version
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        run: scripts/release-check "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      recipes: check
+      ref: ${{ github.ref }}
+
+  package:
+    needs: check
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install system packages
+        run: pacman -Syu --noconfirm --needed base-devel git qt6-base qt6-declarative
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # makepkg refuses to run as root. Its runtime dependencies (Hyprland
+      # among them) are recorded in the package but not needed to build it.
+      - name: Build the package
+        run: |
+          useradd --create-home builder
+          chown -R builder "$GITHUB_WORKSPACE"
+          cd pkgbuild
+          su builder -c 'makepkg --force --nodeps'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: pkgbuild/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Installing
+
+          On Omarchy or Arch (x86_64), download the `.pkg.tar.zst` file and run
+          `sudo pacman -U glide-*.pkg.tar.zst`. Glide then shows up in the app launcher.
+          NOTES
+          flags=()
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag --title "Glide ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md --generate-notes "${flags[@]}"

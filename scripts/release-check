@@ -1,0 +1,33 @@
+#!/bin/sh
+# Checks that a release tag vX.Y.Z[-suffix] matches the version recorded in the
+# PKGBUILD and in the app itself, before tagging and again in the release
+# workflow. Prints prerelease=true|false on success; a suffix such as -rc.1
+# makes a pre-release of the same X.Y.Z.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+tag=${1:?usage: release-check vX.Y.Z}
+
+version=$(printf '%s\n' "$tag" | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$/\1/p')
+if [ -z "$version" ]; then
+    echo "error: tag '$tag' is not vMAJOR.MINOR.PATCH[-suffix]" >&2
+    exit 1
+fi
+
+status=0
+pkgver=$(sed -n 's/^pkgver=//p' "$ROOT/pkgbuild/PKGBUILD")
+if [ "$pkgver" != "$version" ]; then
+    echo "error: pkgbuild/PKGBUILD has pkgver=$pkgver, tag says $version" >&2
+    status=1
+fi
+app=$(sed -nE 's/.*setApplicationVersion\("([^"]*)"\).*/\1/p' "$ROOT/src/main.cpp")
+if [ "$app" != "$version" ]; then
+    echo "error: src/main.cpp says version $app, tag says $version" >&2
+    status=1
+fi
+[ "$status" -eq 0 ] || exit 1
+
+case $tag in
+    *-*) echo "prerelease=true" ;;
+    *) echo "prerelease=false" ;;
+esac

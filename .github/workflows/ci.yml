@@ -1,0 +1,38 @@
+# Runs `just` recipes on Arch Linux, which ships the same current Qt 6 as
+# Omarchy. By default the recipe is `check`, the same gate as "done" locally.
+# The release workflow calls this one for the tagged commit.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      recipes:
+        description: Space-separated `just` recipes to run
+        type: string
+        default: check
+      ref:
+        description: Commit to check out
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  just:
+    name: just ${{ inputs.recipes || 'check' }}
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install system packages
+        run: pacman -Syu --noconfirm --needed base-devel git just qt6-base qt6-declarative
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: just ${{ inputs.recipes || 'check' }}
+        run: just ${{ inputs.recipes || 'check' }}
