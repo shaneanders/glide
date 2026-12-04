@@ -1,7 +1,10 @@
+#include <QDir>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include "libinputcurve.h"
 #include "profile.h"
+#include "store.h"
 
 class GlideTests : public QObject {
     Q_OBJECT
@@ -165,6 +168,60 @@ private slots:
         const LibinputCurve curve = toLibinput({{0, 1.0}, {10, 3.0}}, 800).curve;
         for (double device : {0.0, 1.0, 7.5, 30.0})
             QVERIFY(qAbs(curve.deviceSpeedFor(curve.outputAt(device)) - device) < 1e-6);
+    }
+
+    // Store
+
+
+    void storeSavesRenamesAndDeletes()
+    {
+        QTemporaryDir dir;
+        QString error;
+        {
+            Store store(dir.path());
+            Profile profile;
+            profile.name = "macOS / 0.6875";
+            profile.points = {{0, 1}, {8, 2}};
+            QVERIFY(store.save(profile, &error));
+            QVERIFY(store.rename("macOS / 0.6875", "Mac", &error));
+            QCOMPARE(store.profiles().size(), 2);
+            QCOMPARE(store.profiles().first().name, Profile::linear().name);
+        }
+        Store again(dir.path());
+        QCOMPARE(again.profile("Mac").points, (CurvePoints{{0, 1}, {8, 2}}));
+        QVERIFY(again.profile("macOS / 0.6875").name.isNull());
+        QCOMPARE(QDir(dir.path() + "/profiles").entryList(QDir::Files).size(), 1);
+        QVERIFY(again.remove("Mac", &error));
+        QVERIFY(QDir(dir.path() + "/profiles").entryList(QDir::Files).isEmpty());
+        QVERIFY(!again.remove(Profile::linear().name, &error));
+        QVERIFY(!again.save(Profile::linear(), &error));
+    }
+
+    void storeRemembersDpiAppliedAndLastEntry()
+    {
+        QTemporaryDir dir;
+        QString error;
+        {
+            Store store(dir.path());
+            QVERIFY(!store.hasDpi("device:x"));
+            QCOMPARE(store.dpi("device:x"), Store::DefaultDpi);
+            QVERIFY(store.setDpi("device:x", 1600, &error));
+            QVERIFY(store.setApplied("device:x", {"custom 1 0 1", {{0, 1}}, "Linear 1×"}, &error));
+            QVERIFY(store.setLastEntry("device:x", &error));
+        }
+        Store again(dir.path());
+        QCOMPARE(again.dpi("device:x"), 1600.0);
+        QCOMPARE(again.applied("device:x").profileName, QString("Linear 1×"));
+        QCOMPARE(again.applied("device:x").points, (CurvePoints{{0, 1}}));
+        QCOMPARE(again.lastEntry(), QString("device:x"));
+    }
+
+    void uniqueNamesCount()
+    {
+        QTemporaryDir dir;
+        Store store(dir.path());
+        QCOMPARE(store.uniqueName(Profile::linear().name), Profile::linear().name + " (2)");
+        QCOMPARE(store.uniqueName("Fresh"), QString("Fresh"));
     }
 };
 
