@@ -6,6 +6,7 @@
         <file alias="ProfileList.qml">ProfileList.qml</file>
         <file alias="NameDialog.qml">NameDialog.qml</file>
         <file alias="ChoiceDialog.qml">ChoiceDialog.qml</file>
+        <file alias="skill.md">skill.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

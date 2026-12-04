@@ -6,6 +6,7 @@ TEMPLATE = app
 
 HEADERS += \
     src/backend.h \
+    src/cli.h \
     src/filepicker.h \
     src/hyprconfig.h \
     src/hyprinput.h \
@@ -19,6 +20,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/cli.cpp \
     src/hyprconfig.cpp \
     src/hyprinput.cpp \
     src/libinputcurve.cpp \

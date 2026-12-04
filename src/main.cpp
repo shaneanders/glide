@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "cli.h"
 #include "hyprconfig.h"
 #include "portalfilepicker.h"
 #include "store.h"
@@ -18,19 +19,35 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // Commands draw no window, so they must not need a display, even where
+    // the desktop exports QT_QPA_PLATFORM=wayland.
+    const bool command = argc > 1 && isCliCommand(argv[1]);
+    bool windowless = command;
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray argument(argv[i]);
+        windowless = windowless || argument == "-h" || argument == "--help" || argument == "-v" || argument == "--version";
+    }
+    if (windowless)
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("glide");
     app.setApplicationVersion("0.1.0");
+    if (command)
+        return runCli(app.arguments());
 
     QCommandLineParser args;
-    args.setApplicationDescription("Mouse acceleration curves for Hyprland.");
+    args.setApplicationDescription("Mouse acceleration curves for Hyprland.\n\n" + cliSummary());
     args.addHelpOption();
     args.addVersionOption();
     // For the README and for checking the window without touching the desktop.
     QCommandLineOption screenshot("screenshot", "Save a picture of the window and exit", "file");
     screenshot.setFlags(QCommandLineOption::HiddenFromHelp);
     args.addOption(screenshot);
-    args.process(app);
+    QStringList arguments = app.arguments();
+    if (arguments.value(1) == "open")
+        arguments.removeAt(1);
+    args.process(arguments);
 
     // Matches the window to glide.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
