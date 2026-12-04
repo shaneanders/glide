@@ -5,5 +5,5 @@ TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/profile.h ../src/libinputcurve.h ../src/store.h
-SOURCES += glide_tests.cpp ../src/profile.cpp ../src/libinputcurve.cpp ../src/store.cpp
+HEADERS += ../src/profile.h ../src/libinputcurve.h ../src/store.h ../src/hyprinput.h
+SOURCES += glide_tests.cpp ../src/profile.cpp ../src/libinputcurve.cpp ../src/store.cpp ../src/hyprinput.cpp

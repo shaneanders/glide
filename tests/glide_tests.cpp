@@ -2,9 +2,49 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "hyprinput.h"
 #include "libinputcurve.h"
 #include "profile.h"
 #include "store.h"
+
+namespace {
+const char *UserInput = R"lua(-- Keep only your personal input overrides here.
+-- hl.config({
+--   input = {
+--     accel_profile = "flat",
+--   },
+-- })
+
+hl.config({
+  input = {
+    kb_layout = "us",
+    natural_scroll = true,
+    sensitivity = -0.8,
+    touchpad = {
+      natural_scroll = true,
+    },
+  },
+  cursor = {
+        no_warps = true,
+  },
+  hl.device({
+    name = "apple-spi-trackpad",
+    sensitivity = -0.2,
+  }),
+  hl.device({
+    name = "razer-mouse",
+    accel_profile = "custom 1 0 1 2",
+  }),
+})
+)lua";
+
+InputEntry entry(const QList<InputEntry> &entries, const QString &key) {
+    for (const auto &e : entries)
+        if (e.key() == key)
+            return e;
+    return {};
+}
+}
 
 class GlideTests : public QObject {
     Q_OBJECT
@@ -222,6 +262,146 @@ private slots:
         Store store(dir.path());
         QCOMPARE(store.uniqueName(Profile::linear().name), Profile::linear().name + " (2)");
         QCOMPARE(store.uniqueName("Fresh"), QString("Fresh"));
+    }
+
+    // input.lua
+
+
+    void parsesTheGlobalEntryAndDeviceBlocks()
+    {
+        const auto entries = HyprInput::parse(UserInput);
+        QCOMPARE(entries.size(), 3);
+        QCOMPARE(entries[0].kind, InputEntry::Global);
+        QVERIFY(entries[0].editable);
+        QVERIFY(!entries[0].hasAccelProfile);
+        QCOMPARE(entries[1].name, QString("apple-spi-trackpad"));
+        QCOMPARE(entries[2].name, QString("razer-mouse"));
+        QVERIFY(entries[2].hasAccelProfile);
+        QCOMPARE(entries[2].accelProfile, QString("custom 1 0 1 2"));
+    }
+
+    void ignoresCommentsAndStrings()
+    {
+        const auto entries = HyprInput::parse("-- hl.device({ name = \"ghost\" })\n"
+                                              "--[[ hl.device({ name = \"ghost2\" }) ]]\n"
+                                              "local s = 'hl.device({ name = \"ghost3\" })'\n");
+        QCOMPARE(entries.size(), 1);
+        QCOMPARE(entries[0].kind, InputEntry::Global);
+    }
+
+    void reportsEntriesItCantEdit()
+    {
+        const auto entries = HyprInput::parse("local n = 'x'\n"
+                                              "hl.device({ name = n })\n"
+                                              "hl.device({ name = \"y\", accel_profile = profile_for('y') })\n");
+        QCOMPARE(entries.size(), 3);
+        QVERIFY(!entries[1].editable);
+        QVERIFY(!entries[1].problem.isEmpty());
+        QCOMPARE(entries[2].name, QString("y"));
+        QVERIFY(!entries[2].editable);
+    }
+
+    void reportsAFileItCantRead()
+    {
+        const auto entries = HyprInput::parse("hl.config({ input = { kb_layout = \"us\" }\n");
+        QVERIFY(!entries[0].editable);
+        QVERIFY(!entries[0].problem.isEmpty());
+    }
+
+    void replacesAnExistingAccelProfileOnly()
+    {
+        QString error;
+        const QString edited = HyprInput::setAccelProfile(UserInput, InputEntry::deviceKey("razer-mouse"),
+                                                          "custom 2 0 2", &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QString expected = UserInput;
+        expected.replace("\"custom 1 0 1 2\"", "\"custom 2 0 2\"");
+        QCOMPARE(edited, expected);
+    }
+
+    void addsAnAccelProfileToABlockWithout()
+    {
+        QString error;
+        const QString edited = HyprInput::setAccelProfile(UserInput, InputEntry::deviceKey("apple-spi-trackpad"),
+                                                          "custom 1 0 1", &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(edited.contains("  hl.device({\n    accel_profile = \"custom 1 0 1\",\n    name = \"apple-spi-trackpad\","));
+        QCOMPARE(entry(HyprInput::parse(edited), InputEntry::deviceKey("apple-spi-trackpad")).accelProfile,
+                 QString("custom 1 0 1"));
+    }
+
+    void addsAnAccelProfileToTheGlobalInputTable()
+    {
+        QString error;
+        const QString edited = HyprInput::setAccelProfile(UserInput, InputEntry::globalKey(), "custom 1 0 1", &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(edited.contains("  input = {\n    accel_profile = \"custom 1 0 1\",\n    kb_layout = \"us\","));
+        // The commented-out example is untouched.
+        QVERIFY(edited.contains("--     accel_profile = \"flat\","));
+        QCOMPARE(HyprInput::parse(edited)[0].accelProfile, QString("custom 1 0 1"));
+    }
+
+    void addsAGlobalInputTableWhenThereIsNone()
+    {
+        QString error;
+        const QString edited = HyprInput::setAccelProfile("-- empty\n", InputEntry::globalKey(), "custom 1 0 1", &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(HyprInput::parse(edited)[0].accelProfile, QString("custom 1 0 1"));
+    }
+
+    void appendsABlockForANewDevice()
+    {
+        QString error;
+        const QString edited = HyprInput::setAccelProfile(UserInput, InputEntry::deviceKey("new-mouse"),
+                                                          "custom 1 0 1", &error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(edited.startsWith(UserInput));
+        const InputEntry added = entry(HyprInput::parse(edited), InputEntry::deviceKey("new-mouse"));
+        QCOMPARE(added.kind, InputEntry::Device);
+        QCOMPARE(added.accelProfile, QString("custom 1 0 1"));
+    }
+
+    void refusesToEditWhatItCantRead()
+    {
+        QString error;
+        const QString edited = HyprInput::setAccelProfile("hl.device({ name = \"y\", accel_profile = f() })\n",
+                                                          InputEntry::deviceKey("y"), "custom 1 0 1", &error);
+        QVERIFY(edited.isNull());
+        QVERIFY(!error.isEmpty());
+    }
+
+    void removesTheAccelProfileLine()
+    {
+        QString error;
+        const QString edited = HyprInput::removeAccelProfile(UserInput, InputEntry::deviceKey("razer-mouse"), &error);
+        QVERIFY(error.isEmpty());
+        QString expected = UserInput;
+        expected.remove("    accel_profile = \"custom 1 0 1 2\",\n");
+        QCOMPARE(edited, expected);
+    }
+
+    void removesAnAccelProfileInsideOneLine()
+    {
+        QString error;
+        const QString edited = HyprInput::removeAccelProfile(
+            "hl.device({ name = \"y\", accel_profile = \"flat\" })\n", InputEntry::deviceKey("y"), &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(edited, QString("hl.device({ name = \"y\",  })\n"));
+    }
+
+    void readsPointerNamesWithoutVirtualDevices()
+    {
+        const QByteArray json = R"({"mice":[{"name":"razer-mouse"},{"name":"makima-virtual-pointer-1"},
+                                            {"name":"hl-virtual-pointer"},{"name":"logitech-mx"}]})";
+        QCOMPARE(HyprInput::pointerNames(json), (QStringList{"razer-mouse", "logitech-mx"}));
+    }
+
+    void connectedPointersWithoutBlocksAreNewEntries()
+    {
+        const auto entries = HyprInput::withConnected(HyprInput::parse(UserInput), {"razer-mouse", "logitech-mx"});
+        QCOMPARE(entries.size(), 4);
+        QCOMPARE(entries.last().kind, InputEntry::NewDevice);
+        QCOMPARE(entries.last().name, QString("logitech-mx"));
     }
 };
 
